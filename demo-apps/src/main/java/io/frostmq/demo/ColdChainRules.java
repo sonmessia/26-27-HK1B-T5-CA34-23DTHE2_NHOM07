@@ -34,26 +34,40 @@ public final class ColdChainRules {
     if (!kind.equals("telemetry"))
       return List.of();
     double temp;
+    boolean coolingOn;
     try {
-      temp = JsonParser.parseString(text).getAsJsonObject().get("temp").getAsDouble();
+      var telemetry = JsonParser.parseString(text).getAsJsonObject();
+      temp = telemetry.get("temp").getAsDouble();
+      coolingOn = telemetry.get("cooling") instanceof JsonPrimitive reported
+          && reported.isBoolean() && reported.getAsBoolean();
     } catch (RuntimeException e) {
       return List.of();
     }
     if (!Double.isFinite(temp))
       return List.of();
     String key = site + "/" + device;
-    boolean active = firing.getOrDefault(key, false);
+    // A still-running actuator can identify an incident the new engine has not seen.
+    boolean active = firing.getOrDefault(key, coolingOn);
     if (!active && temp > 8.0) {
       firing.put(key, true);
       return List.of(alert("CRITICAL", "temp-high", site, device, temp),
           new Emission("coldchain/" + key + "/cmd", "{\"power\":\"on\"}", null));
     }
-    if (active && temp < 6.0) {
-      firing.put(key, false);
-      return List.of(alert("RESOLVED", "temp-high", site, device, temp),
-          new Emission("coldchain/" + key + "/cmd", "{\"power\":\"off\"}", null));
+    if (active) {
+      if (temp < 6.0) {
+        firing.put(key, false);
+        return List.of(alert("RESOLVED", "temp-high", site, device, temp), coolingOff(key));
+      }
+      firing.putIfAbsent(key, true);
+    } else if (coolingOn && temp < 6.0) {
+      // Retry a missed off command without repeating the incident closure.
+      return List.of(coolingOff(key));
     }
     return List.of();
+  }
+
+  private static Emission coolingOff(String key) {
+    return new Emission("coldchain/" + key + "/cmd", "{\"power\":\"off\"}", null);
   }
 
   private Emission alert(String severity, String rule, String site, String device, Double value) {

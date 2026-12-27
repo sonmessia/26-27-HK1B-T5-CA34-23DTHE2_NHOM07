@@ -29,6 +29,20 @@ class ColdChainRulesTest {
   }
 
   @Test
+  void freshEngineRecoversCoolingAndRetriesOffWithoutRepeatingResolved() {
+    String telemetry = "coldchain/site/sensor01/telemetry";
+    assertTrue(rules.onMessage(telemetry, "{\"temp\":7.1,\"cooling\":true}".getBytes(StandardCharsets.UTF_8), false)
+        .isEmpty());
+    byte[] cooling = "{\"temp\":5.9,\"cooling\":true}".getBytes(StandardCharsets.UTF_8);
+    var resolved = rules.onMessage(telemetry, cooling, false);
+    assertEquals("coldchain/alerts/RESOLVED", resolved.getFirst().topic());
+    assertEquals("{\"power\":\"off\"}", resolved.get(1).payload());
+    assertEquals(java.util.List.of(resolved.get(1)), rules.onMessage(telemetry, cooling, false));
+    assertTrue(rules.onMessage(telemetry, "{\"temp\":5.8,\"cooling\":false}".getBytes(StandardCharsets.UTF_8), false)
+        .isEmpty());
+  }
+
+  @Test
   void retainedStartupAndMalformedPayloadsAreIgnored() {
     assertTrue(
         rules.onMessage("coldchain/site/sensor01/telemetry", "{\"temp\":9}".getBytes(StandardCharsets.UTF_8), true)

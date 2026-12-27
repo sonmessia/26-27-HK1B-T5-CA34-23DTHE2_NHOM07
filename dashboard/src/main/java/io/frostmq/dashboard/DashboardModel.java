@@ -18,6 +18,7 @@ public final class DashboardModel {
 
   private final Map<String, Device> devices = new LinkedHashMap<>();
   private final ArrayDeque<Alert> alerts = new ArrayDeque<>();
+  private final Set<String> activeTemperatureIncidents = new HashSet<>();
 
   public List<Device> devices() {
     return List.copyOf(devices.values());
@@ -35,6 +36,10 @@ public final class DashboardModel {
     return devices.values().stream().filter(d -> d.temperature() != null && d.temperature() > 8).count();
   }
 
+  public int activeTemperatureIncidentCount() {
+    return activeTemperatureIncidents.size();
+  }
+
   public boolean apply(String topic, byte[] payload) {
     String[] parts = topic.split("/", -1);
     if (parts.length < 3 || !parts[0].equals("coldchain"))
@@ -46,9 +51,17 @@ public final class DashboardModel {
         String severity = parts[2];
         if (!Set.of("CRITICAL", "WARNING", "RESOLVED").contains(severity))
           return false;
-        alerts.addFirst(new Alert(severity, json.get("rule").getAsString(),
+        var alert = new Alert(severity, json.get("rule").getAsString(),
             json.has("site") ? json.get("site").getAsString() : "",
-            json.get("device").getAsString(), number(json, "value"), json.get("ts").getAsLong()));
+            json.get("device").getAsString(), number(json, "value"), json.get("ts").getAsLong());
+        alerts.addFirst(alert);
+        if (alert.rule().equals("temp-high")) {
+          String key = alert.site() + "/" + alert.device();
+          switch (severity) {
+            case "CRITICAL" -> activeTemperatureIncidents.add(key);
+            case "RESOLVED" -> activeTemperatureIncidents.remove(key);
+          }
+        }
         while (alerts.size() > 1000)
           alerts.removeLast();
         return true;
@@ -61,7 +74,7 @@ public final class DashboardModel {
         if (!text.equals("online") && !text.equals("offline"))
           return false;
         devices.put(key, new Device(previous.site(), previous.id(), text, previous.temperature(),
-            previous.humidity(), previous.door(), System.currentTimeMillis()));
+            previous.humidity(), previous.door(), previous.updated()));
         return true;
       }
       if (!parts[3].equals("telemetry"))
@@ -70,10 +83,13 @@ public final class DashboardModel {
       Double temp = number(json, "temp"), hum = number(json, "hum");
       int door = json.get("door").getAsInt();
       long timestamp = json.get("ts").getAsLong();
-      if (temp == null || hum == null || (door != 0 && door != 1) || timestamp < 0)
+      if (temp == null || hum == null || (door != 0 && door != 1) || timestamp < previous.updated())
         return false;
-      devices.put(key, new Device(previous.site(), previous.id(), previous.status(), temp, hum, door,
-          Math.max(timestamp, previous.updated())));
+      devices.put(key, new Device(previous.site(), previous.id(), previous.status(), temp, hum, door, timestamp));
+      // The actuator can confirm recovery even if this viewer missed the live RESOLVED message.
+      if (temp < 6 && json.get("cooling") instanceof JsonPrimitive cooling
+          && cooling.isBoolean() && !cooling.getAsBoolean())
+        activeTemperatureIncidents.remove(key);
       return true;
     } catch (RuntimeException e) {
       return false;

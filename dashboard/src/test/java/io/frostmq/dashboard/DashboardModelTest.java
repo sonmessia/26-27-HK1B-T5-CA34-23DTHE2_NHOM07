@@ -28,6 +28,51 @@ class DashboardModelTest {
   }
 
   @Test
+  void olderTelemetryCannotOverwriteReadingsOrAdvanceTheirTimestamp() {
+    String base = "coldchain/site/sensor01/";
+    assertTrue(apply(base + "telemetry", "{\"temp\":7.1,\"hum\":78,\"door\":0,\"ts\":2000}"));
+    assertTrue(apply(base + "status", "online"));
+    assertFalse(apply(base + "telemetry", "{\"temp\":9.5,\"hum\":80,\"door\":1,\"ts\":1000}"));
+
+    var device = model.devices().getFirst();
+    assertEquals("online", device.status());
+    assertEquals(2000, device.updated());
+    assertEquals(7.1, device.temperature());
+    assertEquals(78.0, device.humidity());
+    assertEquals(0, device.door());
+    assertTrue(apply(base + "telemetry", "{\"temp\":7.0,\"hum\":78,\"door\":0,\"ts\":3000}"));
+    assertEquals(3000, model.devices().getFirst().updated());
+  }
+
+  @Test
+  void temperatureIncidentStaysOpenInRecoveryBandUntilResolvedForTheSameSite() {
+    String alert = "{\"rule\":\"temp-high\",\"site\":\"site\",\"device\":\"sensor01\",\"ts\":2000}";
+    String telemetry = "coldchain/site/sensor01/telemetry";
+    assertTrue(apply(telemetry, "{\"temp\":9.5,\"hum\":78,\"door\":0,\"ts\":1000}"));
+    assertTrue(apply("coldchain/alerts/CRITICAL", alert));
+    assertTrue(apply("coldchain/alerts/CRITICAL", alert));
+    assertTrue(apply(telemetry, "{\"temp\":7.1,\"hum\":78,\"door\":0,\"ts\":3000,\"cooling\":true}"));
+    assertEquals(0, model.criticalCount());
+    assertEquals(1, model.activeTemperatureIncidentCount());
+    assertTrue(apply("coldchain/alerts/RESOLVED", alert.replace("\"site\":\"site\"", "\"site\":\"other\"")));
+    assertEquals(1, model.activeTemperatureIncidentCount());
+    assertTrue(apply("coldchain/alerts/RESOLVED", alert.replace("2000", "4000")));
+    assertEquals(0, model.activeTemperatureIncidentCount());
+  }
+
+  @Test
+  void telemetryCanConfirmRecoveryWhenTheViewerMissedTheResolvedAlert() {
+    assertTrue(apply("coldchain/alerts/CRITICAL",
+        "{\"rule\":\"temp-high\",\"site\":\"site\",\"device\":\"sensor01\",\"ts\":1000}"));
+    String telemetry = "coldchain/site/sensor01/telemetry";
+    assertTrue(apply(telemetry, "{\"temp\":5.9,\"hum\":78,\"door\":0,\"ts\":2000,\"cooling\":true}"));
+    assertEquals(1, model.activeTemperatureIncidentCount());
+    assertTrue(apply(telemetry, "{\"temp\":5.2,\"hum\":78,\"door\":0,\"ts\":3000,\"cooling\":false}"));
+    assertEquals(0, model.activeTemperatureIncidentCount());
+    assertEquals(1, model.alerts().size());
+  }
+
+  @Test
   void alertsAreNewestFirstAndBounded() {
     for (int i = 0; i < 1002; i++)
       assertTrue(apply("coldchain/alerts/WARNING",

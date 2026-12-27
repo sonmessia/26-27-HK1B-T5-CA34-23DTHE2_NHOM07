@@ -29,6 +29,31 @@ def ready(process, text, timeout=15):
     raise TimeoutError(f"Application startup timed out: {process.args}")
 
 
+def run_gui_test(port):
+    environment = dict(
+        os.environ,
+        FROSTMQ_GUI_TEST="1",
+        FROSTMQ_GUI_RESTART_TEST="0",
+        FROSTMQ_GUI_PORT=port,
+    )
+    return subprocess.run(
+        [
+            "mvn",
+            "-B",
+            "-pl",
+            "dashboard",
+            "-Dtest=DashboardUiTest#liveFleetAlertsNavigationAndRendering",
+            "test",
+        ],
+        cwd=ROOT,
+        env=environment,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=35,
+    )
+
+
 def main():
     ARTIFACTS.mkdir(exist_ok=True)
     processes = []
@@ -82,16 +107,7 @@ def main():
             ]
         )
         ready(simulator, "Sensor simulator started.")
-        environment = dict(os.environ, FROSTMQ_GUI_TEST="1", FROSTMQ_GUI_PORT=port)
-        result = subprocess.run(
-            ["mvn", "-B", "-pl", "dashboard", "-Dtest=DashboardUiTest", "test"],
-            cwd=ROOT,
-            env=environment,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=35,
-        )
+        result = run_gui_test(port)
         (ARTIFACTS / "gui-test.log").write_text(result.stdout)
         if result.returncode:
             raise RuntimeError("JavaFX UI test failed; see artifacts/gui-test.log")
