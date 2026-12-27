@@ -87,6 +87,7 @@ The dashboard requires a graphical desktop. For a headless demo, run only the fi
 
 - Sensors publish retained telemetry every two seconds.
 - `sensor01` and `sensor02` have simulated cooling actuators.
+- Actuator-equipped sensors report `cooling` as a boolean so a restarted rule engine can recover an active cooling cycle.
 - After six seconds, the example command raises `sensor01` to 9.5 °C.
 - The rule engine emits a `CRITICAL` alert above 8 °C and turns cooling on.
 - When the temperature drops below 6 °C, it emits `RESOLVED` and turns cooling off.

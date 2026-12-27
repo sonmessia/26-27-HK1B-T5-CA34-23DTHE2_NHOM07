@@ -148,9 +148,10 @@ public final class DeviceSimulator implements AutoCloseable {
 
   private static void publishTelemetry(Node node, String base) throws MqttException {
     var random = ThreadLocalRandom.current();
+    boolean cooling = node.cooling.get();
     if (node.fault.getAndSet(false))
       node.temperature = 9.5;
-    else if (node.cooling.get())
+    else if (cooling)
       node.temperature = Math.max(4.0, node.temperature - 1.2);
     else
       node.temperature += (4.0 - node.temperature) * 0.08 + random.nextDouble(-0.25, 0.25);
@@ -159,6 +160,7 @@ public final class DeviceSimulator implements AutoCloseable {
     telemetry.addProperty("hum", Math.round(random.nextDouble(72, 84) * 100.0) / 100.0);
     telemetry.addProperty("door", random.nextInt(20) == 0 ? 1 : 0);
     telemetry.addProperty("ts", System.currentTimeMillis());
+    telemetry.addProperty("cooling", cooling);
     node.client.publish(base + "/telemetry", bytes(GSON.toJson(telemetry)), 1, true);
   }
 

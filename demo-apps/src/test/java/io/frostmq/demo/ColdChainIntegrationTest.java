@@ -46,6 +46,47 @@ class ColdChainIntegrationTest {
   }
 
   @Test
+  @Timeout(25)
+  void restartedEngineTurnsOffAnActuatorStillCoolingBelowTheRecoveryThreshold() throws Exception {
+    var auth = new AuthService(Path.of("../users.json"), Path.of("../acl.json"));
+    try (var broker = new BrokerServer(0, auth)) {
+      broker.start();
+      int port = broker.port();
+      try (var simulator = new DeviceSimulator("127.0.0.1", port, "site", 1, "frostmq-demo");
+          var viewer = new BlockingMqttClient()) {
+        var belowThreshold = new CountDownLatch(1);
+        viewer.connect(new ConnectOptions("127.0.0.1", port, "cooling-review-viewer", "viewer", "frostmq-demo"));
+        viewer.subscribe("coldchain/site/sensor01/telemetry", 1, (topic, payload, qos, retained) -> {
+          var sample = JsonParser.parseString(new String(payload, StandardCharsets.UTF_8)).getAsJsonObject();
+          if (sample.get("temp").getAsDouble() < 6 && simulator.cooling("sensor01"))
+            belowThreshold.countDown();
+        });
+        try (var engine = new RuleEngine("127.0.0.1", port, "frostmq-demo", temporary.resolve("first.csv"))) {
+          engine.start();
+          simulator.start();
+          simulator.injectFault("sensor01");
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+          while (!simulator.cooling("sensor01") && System.nanoTime() < deadline)
+            Thread.sleep(20);
+          assertTrue(simulator.cooling("sensor01"));
+        }
+        assertTrue(belowThreshold.await(9, TimeUnit.SECONDS), "Simulator did not cool below 6 °C");
+        assertTrue(simulator.cooling("sensor01"), "Simulator must still be cooling at restart");
+
+        Path recoveryCsv = temporary.resolve("restarted.csv");
+        try (var restarted = new RuleEngine("127.0.0.1", port, "frostmq-demo", recoveryCsv)) {
+          restarted.start();
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+          while (simulator.cooling("sensor01") && System.nanoTime() < deadline)
+            Thread.sleep(20);
+          assertFalse(simulator.cooling("sensor01"), "Restarted engine did not turn off cooling");
+          assertTrue(Files.readString(recoveryCsv).contains("RESOLVED,\"temp-high\",\"site\",\"sensor01\""));
+        }
+      }
+    }
+  }
+
+  @Test
   @Timeout(30)
   void engineReconnectsAndResumesAlertsAfterBrokerRestart() throws Exception {
     Path csvPath = temporary.resolve("reconnect.csv");

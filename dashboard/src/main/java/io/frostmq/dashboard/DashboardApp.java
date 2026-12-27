@@ -129,6 +129,7 @@ public final class DashboardApp extends Application {
   }
 
   private Node devicesScreen() {
+    conditionTitle.setId("fleet-condition-title");
     conditionTitle.getStyleClass().add("condition-title");
     conditionTitle.setWrapText(true);
     conditionDetail.getStyleClass().add("condition-detail");
@@ -193,7 +194,7 @@ public final class DashboardApp extends Application {
         d -> d.humidity() == null ? "—" : String.format(Locale.ROOT, "%.1f %%", d.humidity())));
     table.getColumns().add(column("Door", d -> d.door() == null ? "—" : d.door() == 1 ? "Open" : "Closed"));
     table.getColumns().add(column("Updated",
-        d -> d.updated() == 0 ? "—" : TIME.format(Instant.ofEpochMilli(d.updated()))));
+        d -> d.temperature() == null ? "—" : TIME.format(Instant.ofEpochMilli(d.updated()))));
     var section = new Label("Live device roster");
     section.getStyleClass().add("section-title");
     var note = new Label("Target 4 °C     Alert above 8 °C     Recovery below 6 °C");
@@ -355,13 +356,19 @@ public final class DashboardApp extends Application {
     conditionPanel.getStyleClass().removeAll(
         "condition-waiting", "condition-safe", "condition-warning", "condition-critical");
     long seen = devices.size(), online = model.onlineCount(), critical = model.criticalCount();
-    if (seen == 0) {
+    int incidents = model.activeTemperatureIncidentCount();
+    if (incidents > 0) {
+      conditionPanel.getStyleClass().add("condition-critical");
+      conditionTitle.setText(incidents == 1 ? "Temperature excursion active" : "Temperature excursions active");
+      conditionDetail.setText(incidents + (incidents == 1 ? " open incident is" : " open incidents are")
+          + " awaiting recovery below 6 °C.");
+    } else if (seen == 0) {
       conditionPanel.getStyleClass().add("condition-waiting");
       conditionTitle.setText("Waiting for telemetry");
       conditionDetail.setText("Start the simulator to establish a fleet baseline.");
     } else if (critical > 0) {
       conditionPanel.getStyleClass().add("condition-critical");
-      conditionTitle.setText(critical == 1 ? "Temperature excursion active" : "Temperature excursions active");
+      conditionTitle.setText("Temperature above threshold");
       conditionDetail.setText(critical + (critical == 1 ? " device is" : " devices are")
           + " above the 8 °C intervention threshold.");
     } else if (online < seen) {
@@ -372,7 +379,7 @@ public final class DashboardApp extends Application {
     } else {
       conditionPanel.getStyleClass().add("condition-safe");
       conditionTitle.setText("All monitored devices are in range");
-      conditionDetail.setText("Every registered sensor is online and below the alert threshold.");
+      conditionDetail.setText("Every registered sensor is online and at or below the alert threshold.");
     }
   }
 
