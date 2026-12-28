@@ -109,4 +109,50 @@ class DashboardModelTest {
     assertTrue(model.sensors().stream().allMatch(s -> s.status().equals("offline")));
     assertEquals(0, model.criticalCount());
   }
+
+  @Test
+  void acceptsTelemetryWithOnlyConfiguredSensorTypes() {
+    String topic = "coldchain/site/sensor01/telemetry";
+    assertTrue(apply(topic, "{\"temp\":4.5,\"ts\":1000}"));
+    assertEquals(4.5, model.devices().getFirst().temperature());
+    assertNull(model.devices().getFirst().humidity());
+    assertNull(model.devices().getFirst().door());
+    assertTrue(apply(topic, "{\"hum\":75,\"door\":0,\"ts\":2000}"));
+    assertNull(model.devices().getFirst().temperature());
+    assertEquals(75, model.devices().getFirst().humidity());
+  }
+
+  @Test
+  void sensorReadingCanRepairAnIncidentWhenResolvedAlertWasMissed() {
+    String base = "coldchain/site/sensor01/";
+    assertTrue(apply("coldchain/alerts/CRITICAL", "{\"rule\":\"sensor-high\",\"site\":\"site\",\"device\":\"sensor01\",\"sensor\":\"humidity\",\"ts\":1000}"));
+    assertEquals(1, model.activeTemperatureIncidentCount());
+    assertTrue(apply(base + "sensors/humidity/reading", "{\"id\":\"humidity\",\"type\":\"humidity\",\"status\":\"online\",\"value\":79,\"ts\":2000,\"intervalMs\":2000,\"alarmAbove\":85,\"recoverBelow\":80}"));
+    assertEquals(0, model.activeTemperatureIncidentCount());
+  }
+
+  @Test
+  void inventoryRemovesStaleRetainedSensorsAndPreventsTheirReturn() {
+    String base = "coldchain/site/sensor01/";
+    String stale = "{\"id\":\"old\",\"type\":\"humidity\",\"status\":\"online\",\"value\":80,\"ts\":1000,\"intervalMs\":2000}";
+    assertTrue(apply(base + "sensors/old/reading", stale));
+    assertEquals(1, model.sensors().size());
+    assertTrue(apply(base + "telemetry", "{\"sensorReadings\":true,\"sensorIds\":[\"new\"],\"ts\":2000}"));
+    assertTrue(model.sensors().isEmpty());
+    assertFalse(apply(base + "sensors/old/reading", stale));
+    assertTrue(model.sensors().isEmpty());
+    assertTrue(apply(base + "sensors/new/reading", stale.replace("\"old\"", "\"new\"")));
+    assertEquals("new", model.sensors().getFirst().id());
+  }
+
+  @Test
+  void staleSensorRecoveryCannotClearNewerIncident() {
+    String topic = "coldchain/site/sensor01/sensors/a/reading";
+    assertTrue(apply("coldchain/alerts/CRITICAL", "{\"rule\":\"temp-high\",\"site\":\"site\",\"device\":\"sensor01\",\"sensor\":\"a\",\"ts\":2000}"));
+    String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":5,\"ts\":1000,\"intervalMs\":2000,\"alarmAbove\":8,\"recoverBelow\":6}";
+    assertTrue(apply(topic, reading));
+    assertEquals(1, model.activeTemperatureIncidentCount());
+    assertTrue(apply(topic, reading.replace("1000", "3000")));
+    assertEquals(0, model.activeTemperatureIncidentCount());
+  }
 }

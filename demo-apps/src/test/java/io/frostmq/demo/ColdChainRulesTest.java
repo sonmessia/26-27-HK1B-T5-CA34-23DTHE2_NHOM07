@@ -92,4 +92,38 @@ class ColdChainRulesTest {
     String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":5,\"alarmAbove\":8,\"recoverBelow\":6,\"cooling\":true,\"temperaturePeersAboveRecovery\":{\"a\":false,\"b\":true}}";
     assertTrue(rules.onMessage("coldchain/site/sensor01/sensors/a/reading", reading.getBytes(StandardCharsets.UTF_8), false).isEmpty());
   }
+
+  @Test
+  void activeSensorRetriesCoolingAfterActuatorRestart() {
+    String topic = "coldchain/site/sensor01/sensors/a/reading";
+    String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":9,\"alarmAbove\":8,\"recoverBelow\":6,\"cooling\":false}";
+    assertEquals(2, rules.onMessage(topic, reading.getBytes(StandardCharsets.UTF_8), false).size());
+    var retried = rules.onMessage(topic, reading.getBytes(StandardCharsets.UTF_8), false);
+    assertEquals(1, retried.size());
+    assertEquals("{\"power\":\"on\"}", retried.getFirst().payload());
+    assertTrue(rules.onMessage(topic, reading.replace("\"cooling\":false", "\"cooling\":true")
+        .getBytes(StandardCharsets.UTF_8), false).isEmpty());
+  }
+
+  @Test
+  void removingSensorResolvesItsIncidentAndKeepsOtherCoolingActive() {
+    sensor("a", "temperature", 9, 8, 6);
+    sensor("b", "temperature", 9, 8, 6);
+    byte[] inventory = "{\"sensorReadings\":true,\"sensorIds\":[\"b\"],\"temperaturePeersAboveRecovery\":{\"b\":true}}".getBytes(StandardCharsets.UTF_8);
+    var events = rules.onMessage("coldchain/site/sensor01/telemetry", inventory, false);
+    assertEquals(1, events.size());
+    assertEquals("a", events.getFirst().alert().sensor());
+    assertEquals("coldchain/alerts/RESOLVED", events.getFirst().topic());
+    assertTrue(rules.onMessage("coldchain/site/sensor01/telemetry", inventory, false).isEmpty());
+    assertEquals(2, sensor("b", "temperature", 5, 8, 6).size());
+  }
+
+  @Test
+  void sensorWithoutActuatorAlertsWithoutSendingCoolingCommands() {
+    String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":9,\"alarmAbove\":8,\"recoverBelow\":6,\"cooling\":false,\"actuator\":false}";
+    var events = rules.onMessage("coldchain/site/sensor03/sensors/a/reading", reading.getBytes(StandardCharsets.UTF_8), false);
+    assertEquals(1, events.size());
+    assertEquals("coldchain/alerts/CRITICAL", events.getFirst().topic());
+    assertTrue(rules.onMessage("coldchain/site/sensor03/sensors/a/reading", reading.getBytes(StandardCharsets.UTF_8), false).isEmpty());
+  }
 }

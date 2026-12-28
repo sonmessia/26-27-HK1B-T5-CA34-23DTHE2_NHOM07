@@ -113,4 +113,26 @@ class IndependentSensorsTest {
       }
     }
   }
+
+  @Test @Timeout(15)
+  void legacyCsvKeepsHeaderAndRecordsSensorIdentity() throws Exception {
+    Path csv = temp.resolve("legacy.csv");
+    Files.writeString(csv, "ts,severity,rule,site,device,value\n");
+    try (var broker = new BrokerServer(0, new AuthService(Path.of("../users.json"), Path.of("../acl.json")))) {
+      broker.start();
+      try (var engine = new RuleEngine("127.0.0.1", broker.port(), "frostmq-demo", csv);
+          var device = new BlockingMqttClient()) {
+        engine.start();
+        device.connect(new ConnectOptions("127.0.0.1", broker.port(), "sensor01", "sensor01", "frostmq-demo"));
+        String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":9,\"alarmAbove\":8,\"recoverBelow\":6}";
+        device.publish("coldchain/site/sensor01/sensors/a/reading", reading.getBytes(StandardCharsets.UTF_8), 1, false);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!Files.readString(csv).contains("\"sensor01/a\"") && System.nanoTime() < deadline)
+          Thread.sleep(20);
+        String contents = Files.readString(csv);
+        assertTrue(contents.startsWith("ts,severity,rule,site,device,value\n"));
+        assertTrue(contents.contains("\"sensor01/a\""));
+      }
+    }
+  }
 }

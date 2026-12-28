@@ -20,9 +20,11 @@ public final class DashboardModel {
   }
 
   private final Map<String, Sensor> sensors = new LinkedHashMap<>();
+  private final Map<String, Set<String>> sensorInventories = new HashMap<>();
   private final Map<String, Device> devices = new LinkedHashMap<>();
   private final ArrayDeque<Alert> alerts = new ArrayDeque<>();
   private final Set<String> activeTemperatureIncidents = new HashSet<>();
+  private final Map<String, Long> incidentTimes = new HashMap<>();
 
   public List<Device> devices() {
     return List.copyOf(devices.values());
@@ -76,9 +78,12 @@ public final class DashboardModel {
         alerts.addFirst(alert);
         if (alert.rule().equals("temp-high") || alert.rule().equals("sensor-high")) {
           String key = alert.site() + "/" + alert.device() + (alert.sensor() == null ? "" : "/" + alert.sensor());
-          switch (severity) {
-            case "CRITICAL" -> activeTemperatureIncidents.add(key);
-            case "RESOLVED" -> activeTemperatureIncidents.remove(key);
+          if (alert.timestamp() >= incidentTimes.getOrDefault(key, Long.MIN_VALUE)) {
+            switch (severity) {
+              case "CRITICAL" -> activeTemperatureIncidents.add(key);
+              case "RESOLVED" -> activeTemperatureIncidents.remove(key);
+            }
+            incidentTimes.put(key, alert.timestamp());
           }
         }
         while (alerts.size() > 1000)
@@ -96,11 +101,18 @@ public final class DashboardModel {
         long interval = json.get("intervalMs").getAsLong();
         if ((status.equals("online") && value == null) || interval < 100 ||
             ((high == null) != (low == null)) || (high != null && low >= high)) return false;
-        String key = parts[1] + "/" + parts[2] + "/" + parts[4];
+        String deviceKey = parts[1] + "/" + parts[2];
+        Set<String> inventory = sensorInventories.get(deviceKey);
+        if (inventory != null && !inventory.contains(parts[4])) return false;
+        String key = deviceKey + "/" + parts[4];
         Sensor previousSensor = sensors.get(key);
         if (status.equals("online") && previousSensor != null && timestamp < previousSensor.updated()) return false;
         sensors.put(key, new Sensor(parts[1], parts[2], parts[4], type, status, value, timestamp, high, low, interval, number(json, "baseline")));
-        String deviceKey = parts[1] + "/" + parts[2];
+        if (status.equals("disabled") || (value != null && low != null && value < low
+            && timestamp >= incidentTimes.getOrDefault(key, Long.MIN_VALUE))) {
+          activeTemperatureIncidents.remove(key);
+          if (timestamp > 0) incidentTimes.merge(key, timestamp, Math::max);
+        }
         devices.putIfAbsent(deviceKey, new Device(parts[1], parts[2], "unknown", null, null, null, 0));
         return true;
       }
@@ -119,13 +131,31 @@ public final class DashboardModel {
         return false;
       JsonObject json = JsonParser.parseString(text).getAsJsonObject();
       Double temp = number(json, "temp"), hum = number(json, "hum");
-      int door = json.get("door").getAsInt();
+      Integer door = json.has("door") && !json.get("door").isJsonNull() ? json.get("door").getAsInt() : null;
       long timestamp = json.get("ts").getAsLong();
-      if (temp == null || hum == null || (door != 0 && door != 1) || timestamp < previous.updated())
+      boolean hasInventory = json.has("sensorIds");
+      Set<String> inventory = new HashSet<>();
+      if (hasInventory) {
+        for (JsonElement entry : json.getAsJsonArray("sensorIds")) {
+          String id = entry.getAsString();
+          if (id.isEmpty() || id.contains("/") || !inventory.add(id)) return false;
+        }
+      }
+      if ((!hasInventory && temp == null && hum == null && door == null) ||
+          (door != null && door != 0 && door != 1) || timestamp < previous.updated())
         return false;
+      if (hasInventory) {
+        sensorInventories.put(key, Set.copyOf(inventory));
+        sensors.entrySet().removeIf(entry -> entry.getKey().startsWith(key + "/")
+            && !inventory.contains(entry.getValue().id()));
+        activeTemperatureIncidents.removeIf(incident -> incident.startsWith(key + "/")
+            && !inventory.contains(incident.substring(key.length() + 1)));
+        incidentTimes.keySet().removeIf(incident -> incident.startsWith(key + "/")
+            && !inventory.contains(incident.substring(key.length() + 1)));
+      }
       devices.put(key, new Device(previous.site(), previous.id(), previous.status(), temp, hum, door, timestamp));
       // The actuator can confirm recovery even if this viewer missed the live RESOLVED message.
-      if (temp < 6 && json.get("cooling") instanceof JsonPrimitive cooling
+      if (temp != null && temp < 6 && json.get("cooling") instanceof JsonPrimitive cooling
           && cooling.isBoolean() && !cooling.getAsBoolean())
         activeTemperatureIncidents.remove(key);
       return true;

@@ -215,6 +215,7 @@ public final class DeviceSimulator implements AutoCloseable {
           reading.addProperty("recoverBelow", config.recoverBelow());
         }
         reading.addProperty("cooling", node.cooling.get());
+        reading.addProperty("actuator", node.actuator);
         var peers = new JsonObject();
         for (Sensor other : node.sensors) {
           if (other.config.enabled() && other.config.type().equals("temperature") && other.config.recoverBelow() != null)
@@ -250,7 +251,17 @@ public final class DeviceSimulator implements AutoCloseable {
     }
     telemetry.addProperty("ts", System.currentTimeMillis());
     telemetry.addProperty("cooling", node.cooling.get());
+    telemetry.addProperty("actuator", node.actuator);
     telemetry.addProperty("sensorReadings", true);
+    var sensorIds = new JsonArray();
+    var peers = new JsonObject();
+    for (Sensor sensor : node.sensors) {
+      sensorIds.add(sensor.config.id());
+      if (sensor.config.enabled() && sensor.config.type().equals("temperature") && sensor.config.recoverBelow() != null)
+        peers.addProperty(sensor.config.id(), sensor.value >= sensor.config.recoverBelow());
+    }
+    telemetry.add("sensorIds", sensorIds);
+    telemetry.add("temperaturePeersAboveRecovery", peers);
     node.client.publish(base + "/telemetry", bytes(GSON.toJson(telemetry)), 1, true);
   }
 

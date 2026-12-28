@@ -30,6 +30,7 @@ public final class ColdChainRules {
         if (!sensor.equals(json.get("id").getAsString())) return List.of();
         String status = json.get("status").getAsString();
         String type = json.get("type").getAsString();
+        boolean actuator = !json.has("actuator") || json.get("actuator").getAsBoolean();
         String key = deviceKey + "/" + sensor;
         if (status.equals("disabled")) {
           boolean wasActive = Boolean.TRUE.equals(firing.remove(key));
@@ -38,7 +39,7 @@ public final class ColdChainRules {
           boolean temperature = type.equals("temperature");
           var events = new ArrayList<Emission>();
           events.add(alert("RESOLVED", temperature ? "temp-high" : "sensor-high", site, device, null, sensor));
-          if (temperature && !otherTemperatureActive(deviceKey) && !peerAboveRecovery(json))
+          if (temperature && actuator && !otherTemperatureActive(deviceKey) && !peerAboveRecovery(json))
             events.add(command(deviceKey, false));
           return events;
         }
@@ -55,30 +56,55 @@ public final class ColdChainRules {
           if (temperature) temperatureIncidents.add(key);
           var events = new ArrayList<Emission>();
           events.add(alert("CRITICAL", rule, site, device, value, sensor));
-          if (temperature) events.add(command(deviceKey, true));
+          if (temperature && actuator) events.add(command(deviceKey, true));
           return events;
         }
+        if (active && value >= low && temperature && actuator && json.has("cooling") && !cooling)
+          return List.of(command(deviceKey, true));
         if (active && value < low) {
           firing.put(key, false);
           temperatureIncidents.remove(key);
           var events = new ArrayList<Emission>();
           events.add(alert("RESOLVED", rule, site, device, value, sensor));
-          if (temperature && !otherTemperatureActive(deviceKey) && !peerAboveRecovery(json))
+          if (temperature && actuator && !otherTemperatureActive(deviceKey) && !peerAboveRecovery(json))
             events.add(command(deviceKey, false));
           return events;
         }
-        // After an engine restart, the actuator state can recover a missed incident.
-        if (temperature && !firing.containsKey(key) && cooling && value < low &&
+        // After restart the actuator can be restored without inventing a sensor incident.
+        if (temperature && actuator && !firing.containsKey(key) && cooling && value < low &&
             !otherTemperatureActive(deviceKey) && !peerAboveRecovery(json)) {
           firing.put(key, false);
-          return List.of(alert("RESOLVED", rule, site, device, value, sensor), command(deviceKey, false));
+          return List.of(command(deviceKey, false));
         }
-        if (temperature && !active && cooling && value < low && !otherTemperatureActive(deviceKey)
+        if (temperature && actuator && !active && cooling && value < low && !otherTemperatureActive(deviceKey)
             && !peerAboveRecovery(json)) return List.of(command(deviceKey, false));
         return List.of();
       }
-      if (parts.length != 4 || !parts[3].equals("telemetry") ||
-          (json.has("sensorReadings") && json.get("sensorReadings").getAsBoolean())) return List.of();
+      if (parts.length != 4 || !parts[3].equals("telemetry")) return List.of();
+      if (json.has("sensorReadings") && json.get("sensorReadings").getAsBoolean()) {
+        if (!json.has("sensorIds")) return List.of();
+        Set<String> sensorIds = new HashSet<>();
+        for (JsonElement element : json.getAsJsonArray("sensorIds")) {
+          String id = element.getAsString();
+          if (id.isEmpty() || id.contains("/") || !sensorIds.add(id)) return List.of();
+        }
+        List<Emission> events = new ArrayList<>();
+        boolean removedTemperature = false;
+        for (String key : new ArrayList<>(firing.keySet())) {
+          if (!key.startsWith(deviceKey + "/") || sensorIds.contains(key.substring(deviceKey.length() + 1))) continue;
+          boolean wasActive = Boolean.TRUE.equals(firing.remove(key));
+          boolean temperature = temperatureIncidents.remove(key);
+          if (wasActive) {
+            events.add(alert("RESOLVED", temperature ? "temp-high" : "sensor-high", site, device, null,
+                key.substring(deviceKey.length() + 1)));
+            removedTemperature |= temperature;
+          }
+        }
+        if (removedTemperature && (!json.has("actuator") || json.get("actuator").getAsBoolean())
+            && !otherTemperatureActive(deviceKey) && !peerAboveRecovery(json))
+          events.add(command(deviceKey, false));
+        return events;
+      }
       double temp = json.get("temp").getAsDouble();
       if (!Double.isFinite(temp)) return List.of();
       boolean cooling = json.has("cooling") && json.get("cooling").getAsBoolean();
