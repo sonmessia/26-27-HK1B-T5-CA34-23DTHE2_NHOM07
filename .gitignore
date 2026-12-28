@@ -10,6 +10,9 @@ dependency-reduced-pom.xml
 
 # Runtime output, test captures, and JVM diagnostics
 /alerts.csv
+*.csv.state.json
+*.csv.state.json.lock
+.frostmq-state-*.tmp
 /artifacts/
 *.log
 *.hprof

@@ -1,0 +1,6 @@
+[
+  {"id":"temp-main", "type":"temperature", "enabled":true, "intervalMs":2000, "baseline":4},
+  {"id":"temp-backup", "type":"temperature", "enabled":true, "intervalMs":5000, "baseline":4},
+  {"id":"humidity", "type":"humidity", "enabled":true, "intervalMs":3000, "baseline":78, "alarmAbove":85, "recoverBelow":80},
+  {"id":"door", "type":"door", "enabled":false, "intervalMs":2000, "baseline":0}
+]

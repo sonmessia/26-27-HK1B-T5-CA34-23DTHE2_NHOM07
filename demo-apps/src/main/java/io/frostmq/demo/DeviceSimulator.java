@@ -6,6 +6,7 @@ import io.frostmq.common.*;
 import javax.net.ssl.SSLContext;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -19,14 +20,25 @@ public final class DeviceSimulator implements AutoCloseable {
     final boolean actuator;
     final BlockingMqttClient client = new BlockingMqttClient();
     final AtomicBoolean cooling = new AtomicBoolean();
-    final AtomicBoolean fault = new AtomicBoolean();
     final CompletableFuture<Void> ready = new CompletableFuture<>();
     volatile ReconnectingMqttSession session;
-    double temperature = 4.0;
+    final List<Sensor> sensors;
 
-    Node(String id, boolean actuator) {
+    Node(String id, boolean actuator, List<SensorConfig> configs) {
       this.id = id;
       this.actuator = actuator;
+      this.sensors = configs.stream().map(Sensor::new).toList();
+    }
+  }
+
+  private static final class Sensor {
+    final SensorConfig config;
+    final AtomicBoolean fault = new AtomicBoolean();
+    volatile double value;
+    volatile long sampledAt;
+    Sensor(SensorConfig config) {
+      this.config = config;
+      this.value = config.baseline();
     }
   }
 
@@ -38,16 +50,35 @@ public final class DeviceSimulator implements AutoCloseable {
   private boolean started;
 
   public DeviceSimulator(String host, int port, String site, int count, String password) throws IOException {
-    if (count < 1)
-      throw new IllegalArgumentException("Node count must be positive");
+    this(host, port, site, makeIds(count), password, SensorConfig.defaults());
+  }
+
+  public DeviceSimulator(String host, int port, String site, List<String> ids, String password,
+      List<SensorConfig> sensors) throws IOException {
+    if (ids.isEmpty() || sensors.isEmpty())
+      throw new IllegalArgumentException("Devices and sensors must not be empty");
+    if (sensors.stream().map(SensorConfig::id).distinct().count() != sensors.size())
+      throw new IllegalArgumentException("Duplicate sensor ID");
+    if (ids.stream().distinct().count() != ids.size())
+      throw new IllegalArgumentException("Duplicate device ID");
+    for (String id : ids)
+      if (!TopicMatcher.validTopic(id) || id.contains("/"))
+        throw new IllegalArgumentException("Invalid device ID");
     if (!TopicMatcher.validTopic(site) || site.contains("/"))
       throw new IllegalArgumentException("Invalid site");
     settings = new DemoSettings(host, port, site, password, Map.of());
     tls = Tls.clientFromEnvironment();
-    for (int i = 1; i <= count; i++) {
-      String id = String.format(Locale.ROOT, "sensor%02d", i);
-      nodes.put(id, new Node(id, i <= 2));
-    }
+    for (String id : ids)
+      nodes.put(id, new Node(id, id.equals("sensor01") || id.equals("sensor02"), sensors));
+  }
+
+  private static List<String> makeIds(int count) {
+    if (count < 1)
+      throw new IllegalArgumentException("Node count must be positive");
+    List<String> ids = new ArrayList<>();
+    for (int i = 1; i <= count; i++)
+      ids.add(String.format(Locale.ROOT, "sensor%02d", i));
+    return ids;
   }
 
   public synchronized void start() throws Exception {
@@ -72,7 +103,9 @@ public final class DeviceSimulator implements AutoCloseable {
     Node node = nodes.get(device);
     if (node == null)
       throw new IllegalArgumentException("Unknown simulated device");
-    node.fault.set(true);
+    Sensor sensor = node.sensors.stream().filter(s -> s.config.enabled() && s.config.type().equals("temperature"))
+        .findFirst().orElseThrow(() -> new IllegalStateException("Device has no enabled temperature sensor"));
+    sensor.fault.set(true);
   }
 
   public boolean cooling(String device) {
@@ -107,6 +140,8 @@ public final class DeviceSimulator implements AutoCloseable {
     try {
       if (!node.session.awaitConnected())
         return;
+      for (Sensor sensor : node.sensors)
+        workers.submit(() -> runSensor(node, sensor, base));
       while (running.get() && !Thread.currentThread().isInterrupted()) {
         try {
           publishTelemetry(node, base);
@@ -146,21 +181,87 @@ public final class DeviceSimulator implements AutoCloseable {
     }
   }
 
+  private void runSensor(Node node, Sensor sensor, String base) {
+    while (running.get() && !Thread.currentThread().isInterrupted()) {
+      try {
+        if (!node.session.awaitConnected())
+          return;
+        SensorConfig config = sensor.config;
+        if (config.enabled()) {
+          var random = ThreadLocalRandom.current();
+          switch (config.type()) {
+            case "temperature" -> {
+              if (sensor.fault.compareAndSet(true, false))
+                sensor.value = 9.5;
+              else if (node.cooling.get())
+                sensor.value = Math.max(config.baseline(), sensor.value - 1.2);
+              else
+                sensor.value += (config.baseline() - sensor.value) * 0.08 + random.nextDouble(-0.25, 0.25);
+            }
+            case "humidity" -> sensor.value = config.baseline() + random.nextDouble(-6, 6);
+            case "door" -> sensor.value = random.nextInt(20) == 0 ? 1 : 0;
+          }
+          sensor.value = Math.round(sensor.value * 100.0) / 100.0;
+          sensor.sampledAt = System.currentTimeMillis();
+        }
+        var reading = new JsonObject();
+        reading.addProperty("id", config.id());
+        reading.addProperty("type", config.type());
+        reading.addProperty("status", config.enabled() ? "online" : "disabled");
+        reading.addProperty("intervalMs", config.intervalMs());
+        reading.addProperty("baseline", config.baseline());
+        if (config.alarmAbove() != null) {
+          reading.addProperty("alarmAbove", config.alarmAbove());
+          reading.addProperty("recoverBelow", config.recoverBelow());
+        }
+        reading.addProperty("cooling", node.cooling.get());
+        reading.addProperty("actuator", node.actuator);
+        var peers = new JsonObject();
+        for (Sensor other : node.sensors) {
+          if (other.config.enabled() && other.config.type().equals("temperature") && other.config.recoverBelow() != null)
+            peers.addProperty(other.config.id(), other.value >= other.config.recoverBelow());
+        }
+        reading.add("temperaturePeersAboveRecovery", peers);
+        if (config.enabled()) {
+          reading.addProperty("value", sensor.value);
+          reading.addProperty("ts", sensor.sampledAt);
+        }
+        node.client.publish(base + "/sensors/" + config.id() + "/reading", bytes(GSON.toJson(reading)), 1, true);
+        Thread.sleep(config.intervalMs());
+      } catch (MqttException e) {
+        // The next iteration waits for the device session to reconnect.
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+  }
+
   private static void publishTelemetry(Node node, String base) throws MqttException {
-    var random = ThreadLocalRandom.current();
-    boolean cooling = node.cooling.get();
-    if (node.fault.getAndSet(false))
-      node.temperature = 9.5;
-    else if (cooling)
-      node.temperature = Math.max(4.0, node.temperature - 1.2);
-    else
-      node.temperature += (4.0 - node.temperature) * 0.08 + random.nextDouble(-0.25, 0.25);
     var telemetry = new JsonObject();
-    telemetry.addProperty("temp", Math.round(node.temperature * 100.0) / 100.0);
-    telemetry.addProperty("hum", Math.round(random.nextDouble(72, 84) * 100.0) / 100.0);
-    telemetry.addProperty("door", random.nextInt(20) == 0 ? 1 : 0);
+    // The legacy view uses the first enabled sensor of each type.
+    for (Sensor sensor : node.sensors) {
+      if (!sensor.config.enabled()) continue;
+      String field = switch (sensor.config.type()) {
+        case "temperature" -> "temp";
+        case "humidity" -> "hum";
+        default -> "door";
+      };
+      if (!telemetry.has(field)) telemetry.addProperty(field, sensor.value);
+    }
     telemetry.addProperty("ts", System.currentTimeMillis());
-    telemetry.addProperty("cooling", cooling);
+    telemetry.addProperty("cooling", node.cooling.get());
+    telemetry.addProperty("actuator", node.actuator);
+    telemetry.addProperty("sensorReadings", true);
+    var sensorIds = new JsonArray();
+    var peers = new JsonObject();
+    for (Sensor sensor : node.sensors) {
+      sensorIds.add(sensor.config.id());
+      if (sensor.config.enabled() && sensor.config.type().equals("temperature") && sensor.config.recoverBelow() != null)
+        peers.addProperty(sensor.config.id(), sensor.value >= sensor.config.recoverBelow());
+    }
+    telemetry.add("sensorIds", sensorIds);
+    telemetry.add("temperaturePeersAboveRecovery", peers);
     node.client.publish(base + "/telemetry", bytes(GSON.toJson(telemetry)), 1, true);
   }
 
@@ -191,13 +292,19 @@ public final class DeviceSimulator implements AutoCloseable {
   }
 
   public static void main(String[] args) throws Exception {
-    var settings = DemoSettings.parse(args, Set.of("nodes", "fault", "fault-after-seconds", "duration-seconds"));
+    var settings = DemoSettings.parse(args, Set.of("nodes", "device", "sensors", "fault", "fault-after-seconds", "duration-seconds"));
     int duration = settings.number("duration-seconds", 0);
     int faultAfter = settings.number("fault-after-seconds", 6);
     if (duration < 0 || faultAfter < 0)
       throw new IllegalArgumentException("Durations must be nonnegative");
+    if (settings.flags().containsKey("device") && settings.flags().containsKey("nodes"))
+      throw new IllegalArgumentException("Use either --device or --nodes");
+    var ids = settings.flags().containsKey("device") ? List.of(settings.text("device", ""))
+        : makeIds(settings.number("nodes", 5));
+    var sensors = settings.flags().containsKey("sensors")
+        ? SensorConfig.load(Path.of(settings.text("sensors", ""))) : SensorConfig.defaults();
     try (var simulator = new DeviceSimulator(settings.host(), settings.port(), settings.site(),
-        settings.number("nodes", 5), settings.password())) {
+        ids, settings.password(), sensors)) {
       Runtime.getRuntime().addShutdownHook(new Thread(simulator::close));
       simulator.start();
       System.out.println("Sensor simulator started. sensor01 and sensor02 include cooling actuators.");
