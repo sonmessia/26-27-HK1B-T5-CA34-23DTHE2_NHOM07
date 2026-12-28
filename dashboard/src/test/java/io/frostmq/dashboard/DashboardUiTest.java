@@ -56,7 +56,8 @@ class DashboardUiTest {
   }
 
   private static Scene scene() {
-    return Window.getWindows().stream().filter(Window::isShowing).findFirst().orElseThrow().getScene();
+    return Window.getWindows().stream().filter(window -> window instanceof javafx.stage.Stage && window.isShowing())
+        .findFirst().orElseThrow().getScene();
   }
 
   @Test
@@ -75,7 +76,7 @@ class DashboardUiTest {
       ((ToggleButton) scene().lookup("#alerts-nav")).fire();
       return null;
     });
-    await(() -> fx(() -> ((ListView<?>) scene().lookup("#alert-list")).getItems().stream()
+    await(() -> fx(() -> scene().lookup("#alert-list") instanceof ListView<?> list && list.getItems().stream()
         .anyMatch(item -> ((DashboardModel.Alert) item).severity().equals("CRITICAL"))), 12);
     fx(() -> {
       ((ToggleButton) scene().lookup("#fleet-nav")).fire();
@@ -94,7 +95,7 @@ class DashboardUiTest {
       ((ToggleButton) scene().lookup("#alerts-nav")).fire();
       return null;
     });
-    await(() -> fx(() -> ((ListView<?>) scene().lookup("#alert-list")).getItems().stream()
+    await(() -> fx(() -> scene().lookup("#alert-list") instanceof ListView<?> list && list.getItems().stream()
         .anyMatch(item -> ((DashboardModel.Alert) item).severity().equals("RESOLVED"))), 10);
     fx(() -> {
       snapshot(scene(), ARTIFACTS.resolve("dashboard-alerts.png"));

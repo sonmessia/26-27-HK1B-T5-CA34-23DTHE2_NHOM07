@@ -8,10 +8,37 @@ import java.util.*;
 public final class ColdChainRules {
   public record Alert(String rule, String device, Double value, long ts, String site, String sensor) {}
   public record Emission(String topic, String payload, Alert alert) {}
+  public record Snapshot(Map<String, Boolean> firing, Set<String> temperatureIncidents) {}
 
   private final Map<String, Boolean> firing = new HashMap<>();
   private final Set<String> temperatureIncidents = new HashSet<>();
   private final Gson gson = new Gson();
+
+  public Snapshot snapshot() {
+    return new Snapshot(Map.copyOf(firing), Set.copyOf(temperatureIncidents));
+  }
+
+  static void validateSnapshot(Snapshot snapshot) {
+    if (snapshot.firing() == null || snapshot.temperatureIncidents() == null)
+      throw new IllegalArgumentException("Invalid incident snapshot");
+    for (var entry : snapshot.firing().entrySet()) {
+      if (entry.getKey() == null || entry.getValue() == null ||
+          (entry.getKey().split("/", -1).length != 2 && entry.getKey().split("/", -1).length != 3) ||
+          Arrays.stream(entry.getKey().split("/", -1)).anyMatch(String::isEmpty))
+        throw new IllegalArgumentException("Invalid incident key");
+    }
+    for (String key : snapshot.temperatureIncidents())
+      if (key == null || key.split("/", -1).length != 3 || !Boolean.TRUE.equals(snapshot.firing().get(key)))
+        throw new IllegalArgumentException("Invalid active temperature incident");
+  }
+
+  void restore(Snapshot snapshot) {
+    validateSnapshot(snapshot);
+    firing.clear();
+    firing.putAll(snapshot.firing());
+    temperatureIncidents.clear();
+    temperatureIncidents.addAll(snapshot.temperatureIncidents());
+  }
 
   public List<Emission> onMessage(String topic, byte[] payload, boolean retained) {
     if (retained) return List.of();
