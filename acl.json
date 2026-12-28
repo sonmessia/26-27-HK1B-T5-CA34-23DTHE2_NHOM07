@@ -2,7 +2,8 @@
   "device": {
     "publish": [
       "coldchain/+/${username}/telemetry",
-      "coldchain/+/${username}/status"
+      "coldchain/+/${username}/status",
+      "coldchain/+/${username}/sensors/+/reading"
     ],
     "subscribe": ["coldchain/+/${username}/cmd"]
   },
