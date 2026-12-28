@@ -9,7 +9,7 @@ import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-ARTIFACTS = ROOT / "artifacts"
+ARTIFACTS = Path(os.environ.get("FROSTMQ_ARTIFACTS_DIR", ROOT / "artifacts")).resolve()
 
 
 def ready(process, text, timeout=15):
@@ -35,6 +35,7 @@ def run_gui_test(port):
         FROSTMQ_GUI_TEST="1",
         FROSTMQ_GUI_RESTART_TEST="0",
         FROSTMQ_GUI_PORT=port,
+        FROSTMQ_ARTIFACTS_DIR=str(ARTIFACTS),
     )
     return subprocess.run(
         [
@@ -110,7 +111,7 @@ def main():
         result = run_gui_test(port)
         (ARTIFACTS / "gui-test.log").write_text(result.stdout)
         if result.returncode:
-            raise RuntimeError("JavaFX UI test failed; see artifacts/gui-test.log")
+            raise RuntimeError(f"JavaFX UI test failed; see {ARTIFACTS / 'gui-test.log'}")
         simulator_output, _ = simulator.communicate(timeout=25)
         assert simulator.returncode == 0, simulator_output
         engine_output, _ = engine.communicate(timeout=15)

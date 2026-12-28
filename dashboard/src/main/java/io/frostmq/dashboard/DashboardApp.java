@@ -148,7 +148,7 @@ public final class DashboardApp extends Application {
 
     var table = new TableView<DashboardModel.Device>(devices);
     table.setId("device-table");
-    table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+    table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
     table
         .setPlaceholder(new Label("No devices are reporting yet.\nStart DeviceSimulator to populate the live roster."));
     var site = column("Site", DashboardModel.Device::site);
@@ -203,7 +203,7 @@ public final class DashboardApp extends Application {
     var sensorTable = new TableView<DashboardModel.Sensor>(sensors);
     sensorTable.setId("sensor-table");
     sensorTable.setPlaceholder(new Label("No individual sensor readings yet."));
-    sensorTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+    sensorTable.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
     sensorTable.getColumns().add(sensorColumn("Site", DashboardModel.Sensor::site));
     sensorTable.getColumns().add(sensorColumn("Device", DashboardModel.Sensor::device));
     sensorTable.getColumns().add(sensorColumn("Sensor", DashboardModel.Sensor::id));
@@ -313,7 +313,8 @@ public final class DashboardApp extends Application {
       Function<DashboardModel.Sensor, T> getter) {
     var column = new TableColumn<DashboardModel.Sensor, T>(label);
     column.setCellValueFactory(data -> new ReadOnlyObjectWrapper<>(getter.apply(data.getValue())));
-    column.setMinWidth(75);
+    column.setMinWidth(110);
+    column.setPrefWidth(120);
     return column;
   }
 

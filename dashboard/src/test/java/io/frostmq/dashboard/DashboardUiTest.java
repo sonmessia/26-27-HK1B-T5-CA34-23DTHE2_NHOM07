@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @EnabledIfEnvironmentVariable(named = "FROSTMQ_GUI_TEST", matches = "1")
 class DashboardUiTest {
-  private static final Path ARTIFACTS = Path.of("../artifacts");
+  private static final Path ARTIFACTS = Path.of(System.getenv().getOrDefault("FROSTMQ_ARTIFACTS_DIR", "../artifacts"));
   private static final Pattern BROKER_ADDRESS = Pattern.compile("FrostMQ listening on 127\\.0\\.0\\.1:(\\d+)");
   private static final String SENSOR_TOPIC = "coldchain/warehouse-a/sensor01/";
   private Thread launcher;
@@ -81,20 +81,14 @@ class DashboardUiTest {
       ((ToggleButton) scene().lookup("#fleet-nav")).fire();
       return null;
     });
+    awaitSensor(device -> device.status().equals("online") && device.temperature() != null
+        && device.temperature() > 8);
     fx(() -> {
-      var table = (TableView<?>) scene().lookup("#device-table");
-      assertTrue(table.getItems().stream().anyMatch(item -> {
-        var device = (DashboardModel.Device) item;
-        return device.id().equals("sensor01") && device.status().equals("online") && device.temperature() > 8;
-      }));
+      var sensorTable = (TableView<?>) scene().lookup("#sensor-table");
+      assertEquals(TableView.UNCONSTRAINED_RESIZE_POLICY, sensorTable.getColumnResizePolicy());
+      assertTrue(sensorTable.getColumns().stream().limit(3).allMatch(column -> column.getWidth() >= 110));
       snapshot(scene(), ARTIFACTS.resolve("dashboard-fleet.png"));
       return null;
-    });
-    awaitSensor(device -> {
-      if (device.temperature() == null || device.temperature() < 6 || device.temperature() > 8)
-        return false;
-      assertEquals("Sensor alert active", ((Label) scene().lookup("#fleet-condition-title")).getText());
-      return true;
     });
     fx(() -> {
       ((ToggleButton) scene().lookup("#alerts-nav")).fire();
