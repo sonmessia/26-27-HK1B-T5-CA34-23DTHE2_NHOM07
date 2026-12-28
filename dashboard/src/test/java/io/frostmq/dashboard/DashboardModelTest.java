@@ -91,4 +91,22 @@ class DashboardModelTest {
     assertTrue(model.devices().isEmpty());
     assertTrue(model.alerts().isEmpty());
   }
+
+  @Test
+  void sensorsAndIncidentsAreIndependentAndFollowDeviceConnectivity() {
+    String base = "coldchain/site/sensor01/";
+    assertTrue(apply(base + "status", "online"));
+    String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":9,\"ts\":1000,\"intervalMs\":2000,\"alarmAbove\":8,\"recoverBelow\":6}";
+    assertTrue(apply(base + "sensors/a/reading", reading));
+    assertTrue(apply(base + "sensors/b/reading", reading.replace("\"a\"", "\"b\"").replace(":9,", ":10,")));
+    assertEquals(2, model.criticalCount());
+    String alert = "{\"rule\":\"temp-high\",\"site\":\"site\",\"device\":\"sensor01\",\"sensor\":\"a\",\"ts\":1000}";
+    assertTrue(apply("coldchain/alerts/CRITICAL", alert));
+    assertTrue(apply("coldchain/alerts/CRITICAL", alert.replace("\"a\"", "\"b\"")));
+    assertTrue(apply("coldchain/alerts/RESOLVED", alert));
+    assertEquals(1, model.activeTemperatureIncidentCount());
+    assertTrue(apply(base + "status", "offline"));
+    assertTrue(model.sensors().stream().allMatch(s -> s.status().equals("offline")));
+    assertEquals(0, model.criticalCount());
+  }
 }

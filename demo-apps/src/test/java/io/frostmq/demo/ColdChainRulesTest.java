@@ -65,4 +65,31 @@ class ColdChainRulesTest {
     assertEquals("coldchain/alerts/WARNING", warning.getFirst().topic());
     assertEquals("device-offline", warning.getFirst().alert().rule());
   }
+
+  private java.util.List<ColdChainRules.Emission> sensor(String id, String type, double value, double high, double low) {
+    String json = "{\"id\":\"" + id + "\",\"type\":\"" + type + "\",\"status\":\"online\",\"value\":"
+        + value + ",\"alarmAbove\":" + high + ",\"recoverBelow\":" + low + "}";
+    return rules.onMessage("coldchain/site/sensor01/sensors/" + id + "/reading", json.getBytes(StandardCharsets.UTF_8), false);
+  }
+
+  @Test
+  void independentSensorAlertsCoordinateSharedCooling() {
+    assertEquals("a", sensor("a", "temperature", 9, 8, 6).getFirst().alert().sensor());
+    assertEquals("b", sensor("b", "temperature", 10, 8, 6).getFirst().alert().sensor());
+    var firstRecovery = sensor("a", "temperature", 5, 8, 6);
+    assertEquals(1, firstRecovery.size());
+    assertEquals("a", firstRecovery.getFirst().alert().sensor());
+    var secondRecovery = sensor("b", "temperature", 5, 8, 6);
+    assertEquals(2, secondRecovery.size());
+    assertEquals("{\"power\":\"off\"}", secondRecovery.get(1).payload());
+    assertEquals("sensor-high", sensor("humidity", "humidity", 90, 85, 80).getFirst().alert().rule());
+    assertEquals("coldchain/alerts/RESOLVED", sensor("humidity", "humidity", 75, 85, 80).getFirst().topic());
+    assertTrue(rules.onMessage("coldchain/site/sensor01/telemetry", "{\"temp\":9,\"sensorReadings\":true}".getBytes(StandardCharsets.UTF_8), false).isEmpty());
+  }
+
+  @Test
+  void peerAboveRecoveryPreventsPrematureOffAfterRestart() {
+    String reading = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":5,\"alarmAbove\":8,\"recoverBelow\":6,\"cooling\":true,\"temperaturePeersAboveRecovery\":{\"a\":false,\"b\":true}}";
+    assertTrue(rules.onMessage("coldchain/site/sensor01/sensors/a/reading", reading.getBytes(StandardCharsets.UTF_8), false).isEmpty());
+  }
 }

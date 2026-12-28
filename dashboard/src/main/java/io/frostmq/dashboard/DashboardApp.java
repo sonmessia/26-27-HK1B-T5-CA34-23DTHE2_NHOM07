@@ -21,6 +21,7 @@ public final class DashboardApp extends Application {
       .withZone(ZoneId.systemDefault());
   private final DashboardModel model = new DashboardModel();
   private final ObservableList<DashboardModel.Device> devices = FXCollections.observableArrayList();
+  private final ObservableList<DashboardModel.Sensor> sensors = FXCollections.observableArrayList();
   private final ObservableList<DashboardModel.Alert> alerts = FXCollections.observableArrayList();
   private final Label connection = new Label("Disconnected");
   private final Label deviceCount = new Label("0");
@@ -141,7 +142,7 @@ public final class DashboardApp extends Application {
     conditionPanel = new HBox(0, conditionCopy,
         operationalMetric("Devices seen", deviceCount, "retained in view"),
         operationalMetric("Reporting", onlineCount, "currently online"),
-        operationalMetric("Above limit", criticalCount, "warmer than 8 °C"));
+        operationalMetric("Above limit", criticalCount, "sensor thresholds"));
     conditionPanel.setAlignment(Pos.CENTER_LEFT);
     conditionPanel.getStyleClass().addAll("condition-panel", "condition-waiting");
 
@@ -197,10 +198,35 @@ public final class DashboardApp extends Application {
         d -> d.temperature() == null ? "—" : TIME.format(Instant.ofEpochMilli(d.updated()))));
     var section = new Label("Live device roster");
     section.getStyleClass().add("section-title");
-    var note = new Label("Target 4 °C     Alert above 8 °C     Recovery below 6 °C");
+    var note = new Label("Each sensor uses its configured alert and recovery thresholds.");
     note.getStyleClass().add("muted");
-    var screen = new VBox(16, conditionPanel, section, table, note);
+    var sensorTable = new TableView<DashboardModel.Sensor>(sensors);
+    sensorTable.setId("sensor-table");
+    sensorTable.setPlaceholder(new Label("No individual sensor readings yet."));
+    sensorTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+    sensorTable.getColumns().add(sensorColumn("Site", DashboardModel.Sensor::site));
+    sensorTable.getColumns().add(sensorColumn("Device", DashboardModel.Sensor::device));
+    sensorTable.getColumns().add(sensorColumn("Sensor", DashboardModel.Sensor::id));
+    sensorTable.getColumns().add(sensorColumn("Type", DashboardModel.Sensor::type));
+    sensorTable.getColumns().add(sensorColumn("Status", DashboardModel.Sensor::status));
+    sensorTable.getColumns().add(sensorColumn("Value", sensor -> sensor.value() == null ? "—" :
+        String.format(Locale.ROOT, "%.2f", sensor.value())));
+    sensorTable.getColumns().add(sensorColumn("Alarm above", sensor -> sensor.alarmAbove() == null ? "—" :
+        String.format(Locale.ROOT, "%.2f", sensor.alarmAbove())));
+    sensorTable.getColumns().add(sensorColumn("Recover below", sensor -> sensor.recoverBelow() == null ? "—" :
+        String.format(Locale.ROOT, "%.2f", sensor.recoverBelow())));
+    sensorTable.getColumns().add(sensorColumn("Interval (ms)", DashboardModel.Sensor::intervalMs));
+    sensorTable.getColumns().add(sensorColumn("Baseline", sensor -> sensor.baseline() == null ? "—" :
+        String.format(Locale.ROOT, "%.2f", sensor.baseline())));
+    sensorTable.getColumns().add(sensorColumn("Updated", sensor -> sensor.updated() == 0 ? "—" :
+        TIME.format(Instant.ofEpochMilli(sensor.updated()))));
+    var sensorsTitle = new Label("Individual sensors");
+    sensorsTitle.getStyleClass().add("section-title");
+    var screen = new VBox(12, conditionPanel, section, table, sensorsTitle, sensorTable, note);
+    table.setPrefHeight(170);
+    sensorTable.setPrefHeight(190);
     VBox.setVgrow(table, Priority.ALWAYS);
+    VBox.setVgrow(sensorTable, Priority.ALWAYS);
     return screen;
   }
 
@@ -237,11 +263,11 @@ public final class DashboardApp extends Application {
         severity.getStyleClass().addAll("severity-label", "severity-" + level);
         severity.setMinWidth(92);
         String description = alert.rule().equals("device-offline") ? "Device disconnected"
-            : alert.severity().equals("RESOLVED") ? "Temperature back within range" : "High-temperature excursion";
-        var name = new Label(alert.device() + "  ·  " + alert.site());
+            : alert.severity().equals("RESOLVED") ? "Sensor back within range" : "Sensor above threshold";
+        var name = new Label(alert.device() + (alert.sensor() == null ? "" : " / " + alert.sensor()) + "  ·  " + alert.site());
         name.getStyleClass().add("alert-device");
         var detail = new Label(
-            description + (alert.value() == null ? "" : String.format(Locale.ROOT, "  ·  %.1f °C", alert.value())));
+            description + (alert.value() == null ? "" : String.format(Locale.ROOT, "  ·  %.1f", alert.value())));
         detail.getStyleClass().add("muted");
         var text = new VBox(8, name, detail);
         var spacer = new Region();
@@ -280,6 +306,14 @@ public final class DashboardApp extends Application {
     var column = new TableColumn<DashboardModel.Device, T>(label);
     column.setCellValueFactory(data -> new ReadOnlyObjectWrapper<>(getter.apply(data.getValue())));
     column.setMinWidth(96);
+    return column;
+  }
+
+  private static <T> TableColumn<DashboardModel.Sensor, T> sensorColumn(String label,
+      Function<DashboardModel.Sensor, T> getter) {
+    var column = new TableColumn<DashboardModel.Sensor, T>(label);
+    column.setCellValueFactory(data -> new ReadOnlyObjectWrapper<>(getter.apply(data.getValue())));
+    column.setMinWidth(75);
     return column;
   }
 
@@ -344,6 +378,7 @@ public final class DashboardApp extends Application {
     if (closing || !model.apply(topic, payload))
       return;
     devices.setAll(model.devices());
+    sensors.setAll(model.sensors());
     alerts.setAll(model.alerts());
     deviceCount.setText(Integer.toString(devices.size()));
     onlineCount.setText(Long.toString(model.onlineCount()));
@@ -359,18 +394,18 @@ public final class DashboardApp extends Application {
     int incidents = model.activeTemperatureIncidentCount();
     if (incidents > 0) {
       conditionPanel.getStyleClass().add("condition-critical");
-      conditionTitle.setText(incidents == 1 ? "Temperature excursion active" : "Temperature excursions active");
+      conditionTitle.setText(incidents == 1 ? "Sensor alert active" : "Sensor alerts active");
       conditionDetail.setText(incidents + (incidents == 1 ? " open incident is" : " open incidents are")
-          + " awaiting recovery below 6 °C.");
+          + " awaiting recovery.");
     } else if (seen == 0) {
       conditionPanel.getStyleClass().add("condition-waiting");
       conditionTitle.setText("Waiting for telemetry");
       conditionDetail.setText("Start the simulator to establish a fleet baseline.");
     } else if (critical > 0) {
       conditionPanel.getStyleClass().add("condition-critical");
-      conditionTitle.setText("Temperature above threshold");
-      conditionDetail.setText(critical + (critical == 1 ? " device is" : " devices are")
-          + " above the 8 °C intervention threshold.");
+      conditionTitle.setText("Sensor above threshold");
+      conditionDetail.setText(critical + (critical == 1 ? " sensor is" : " sensors are")
+          + " above its configured threshold.");
     } else if (online < seen) {
       conditionPanel.getStyleClass().add("condition-warning");
       conditionTitle.setText("Telemetry coverage interrupted");
@@ -379,7 +414,7 @@ public final class DashboardApp extends Application {
     } else {
       conditionPanel.getStyleClass().add("condition-safe");
       conditionTitle.setText("All monitored devices are in range");
-      conditionDetail.setText("Every registered sensor is online and at or below the alert threshold.");
+      conditionDetail.setText("All reported sensor readings are within their configured thresholds.");
     }
   }
 

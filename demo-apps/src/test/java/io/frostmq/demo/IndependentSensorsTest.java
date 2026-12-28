@@ -24,6 +24,9 @@ class IndependentSensorsTest {
     assertEquals(2, sensors.size());
     assertEquals(200, sensors.get(0).intervalMs());
     assertFalse(sensors.get(1).enabled());
+    assertEquals(8, sensors.get(0).alarmAbove());
+    assertThrows(IllegalArgumentException.class,
+        () -> new SensorConfig("bad", "humidity", true, 1000, 70, 80.0, 80.0));
     Files.writeString(file, """
         [{"id":"a","type":"door"},{"id":"a","type":"door"}]
         """);
@@ -74,6 +77,39 @@ class IndependentSensorsTest {
           stillRunning = message != null && message.contains("/sensor02/sensors/fast/");
         }
         assertTrue(stillRunning, "Stopping one device must not stop another");
+      }
+    }
+  }
+
+  @Test @Timeout(15)
+  void ruleEnginePublishesSeparateSensorAlertsAndArchivesIds() throws Exception {
+    try (var broker = new BrokerServer(0, new AuthService(Path.of("../users.json"), Path.of("../acl.json")))) {
+      broker.start();
+      Path csv = temp.resolve("sensor-alerts.csv");
+      try (var viewer = new BlockingMqttClient(); var device = new BlockingMqttClient();
+          var engine = new RuleEngine("127.0.0.1", broker.port(), "frostmq-demo", csv)) {
+        var alerts = new LinkedBlockingQueue<String>();
+        viewer.connect(new ConnectOptions("127.0.0.1", broker.port(), "sensor-alert-viewer", "viewer", "frostmq-demo"));
+        viewer.subscribe("coldchain/alerts/+", 1, (t, p, q, r) -> alerts.add(new String(p, StandardCharsets.UTF_8)));
+        engine.start();
+        device.connect(new ConnectOptions("127.0.0.1", broker.port(), "sensor01", "sensor01", "frostmq-demo"));
+        for (String id : List.of("a", "b")) {
+          String reading = "{\"id\":\"" + id + "\",\"type\":\"temperature\",\"status\":\"online\",\"value\":9,\"alarmAbove\":8,\"recoverBelow\":6}";
+          device.publish("coldchain/site/sensor01/sensors/" + id + "/reading", reading.getBytes(StandardCharsets.UTF_8), 1, false);
+        }
+        var ids = new java.util.HashSet<String>();
+        for (int i = 0; i < 2; i++) {
+          String alert = alerts.poll(5, TimeUnit.SECONDS);
+          assertNotNull(alert);
+          ids.add(JsonParser.parseString(alert).getAsJsonObject().get("sensor").getAsString());
+        }
+        assertEquals(java.util.Set.of("a", "b"), ids);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while ((!Files.readString(csv).contains("\"a\"") || !Files.readString(csv).contains("\"b\"")) && System.nanoTime() < deadline)
+          Thread.sleep(20);
+        assertTrue(Files.readString(csv).contains(",sensor\n"));
+        assertTrue(Files.readString(csv).contains("\"a\""));
+        assertTrue(Files.readString(csv).contains("\"b\""));
       }
     }
   }

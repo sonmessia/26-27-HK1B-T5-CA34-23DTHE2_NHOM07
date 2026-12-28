@@ -68,6 +68,9 @@ class DashboardUiTest {
     await(() -> fx(() -> !Window.getWindows().isEmpty()), 8);
     await(() -> fx(() -> ((TableView<?>) scene().lookup("#device-table")).getItems().size() >= 2
         && ((Label) scene().lookup("#connection-status")).getText().startsWith("Live")), 5);
+    await(() -> fx(() -> ((TableView<?>) scene().lookup("#sensor-table")).getItems().stream()
+        .anyMatch(item -> item instanceof DashboardModel.Sensor sensor && sensor.id().equals("temperature")
+            && sensor.device().equals("sensor01"))), 5);
     fx(() -> {
       ((ToggleButton) scene().lookup("#alerts-nav")).fire();
       return null;
@@ -90,7 +93,7 @@ class DashboardUiTest {
     awaitSensor(device -> {
       if (device.temperature() == null || device.temperature() < 6 || device.temperature() > 8)
         return false;
-      assertEquals("Temperature excursion active", ((Label) scene().lookup("#fleet-condition-title")).getText());
+      assertEquals("Sensor alert active", ((Label) scene().lookup("#fleet-condition-title")).getText());
       return true;
     });
     fx(() -> {

@@ -13,15 +13,28 @@ public final class DashboardModel {
       Integer door, long updated) {
   }
 
-  public record Alert(String severity, String rule, String site, String device, Double value, long timestamp) {
+  public record Sensor(String site, String device, String id, String type, String status, Double value,
+      long updated, Double alarmAbove, Double recoverBelow, long intervalMs, Double baseline) {}
+
+  public record Alert(String severity, String rule, String site, String device, String sensor, Double value, long timestamp) {
   }
 
+  private final Map<String, Sensor> sensors = new LinkedHashMap<>();
   private final Map<String, Device> devices = new LinkedHashMap<>();
   private final ArrayDeque<Alert> alerts = new ArrayDeque<>();
   private final Set<String> activeTemperatureIncidents = new HashSet<>();
 
   public List<Device> devices() {
     return List.copyOf(devices.values());
+  }
+
+  public List<Sensor> sensors() {
+    return sensors.values().stream().map(sensor -> {
+      Device device = devices.get(sensor.site() + "/" + sensor.device());
+      String status = device == null || !device.status().equals("online") ? "offline" : sensor.status();
+      return new Sensor(sensor.site(), sensor.device(), sensor.id(), sensor.type(), status, sensor.value(),
+          sensor.updated(), sensor.alarmAbove(), sensor.recoverBelow(), sensor.intervalMs(), sensor.baseline());
+    }).toList();
   }
 
   public List<Alert> alerts() {
@@ -33,7 +46,12 @@ public final class DashboardModel {
   }
 
   public long criticalCount() {
-    return devices.values().stream().filter(d -> d.temperature() != null && d.temperature() > 8).count();
+    long sensorCount = sensors().stream().filter(s -> s.status().equals("online") && s.value() != null
+        && s.alarmAbove() != null && s.value() > s.alarmAbove()).count();
+    long legacyCount = devices.values().stream().filter(d -> sensors.values().stream()
+        .noneMatch(s -> s.site().equals(d.site()) && s.device().equals(d.id())))
+        .filter(d -> d.temperature() != null && d.temperature() > 8).count();
+    return sensorCount + legacyCount;
   }
 
   public int activeTemperatureIncidentCount() {
@@ -53,10 +71,11 @@ public final class DashboardModel {
           return false;
         var alert = new Alert(severity, json.get("rule").getAsString(),
             json.has("site") ? json.get("site").getAsString() : "",
-            json.get("device").getAsString(), number(json, "value"), json.get("ts").getAsLong());
+            json.get("device").getAsString(), json.has("sensor") ? json.get("sensor").getAsString() : null,
+            number(json, "value"), json.get("ts").getAsLong());
         alerts.addFirst(alert);
-        if (alert.rule().equals("temp-high")) {
-          String key = alert.site() + "/" + alert.device();
+        if (alert.rule().equals("temp-high") || alert.rule().equals("sensor-high")) {
+          String key = alert.site() + "/" + alert.device() + (alert.sensor() == null ? "" : "/" + alert.sensor());
           switch (severity) {
             case "CRITICAL" -> activeTemperatureIncidents.add(key);
             case "RESOLVED" -> activeTemperatureIncidents.remove(key);
@@ -64,6 +83,25 @@ public final class DashboardModel {
         }
         while (alerts.size() > 1000)
           alerts.removeLast();
+        return true;
+      }
+      if (parts.length == 6 && parts[3].equals("sensors") && parts[5].equals("reading")) {
+        JsonObject json = JsonParser.parseString(text).getAsJsonObject();
+        if (!parts[4].equals(json.get("id").getAsString())) return false;
+        String type = json.get("type").getAsString(), status = json.get("status").getAsString();
+        if (!Set.of("temperature", "humidity", "door").contains(type) ||
+            !Set.of("online", "disabled").contains(status)) return false;
+        Double value = number(json, "value"), high = number(json, "alarmAbove"), low = number(json, "recoverBelow");
+        long timestamp = json.has("ts") ? json.get("ts").getAsLong() : 0;
+        long interval = json.get("intervalMs").getAsLong();
+        if ((status.equals("online") && value == null) || interval < 100 ||
+            ((high == null) != (low == null)) || (high != null && low >= high)) return false;
+        String key = parts[1] + "/" + parts[2] + "/" + parts[4];
+        Sensor previousSensor = sensors.get(key);
+        if (status.equals("online") && previousSensor != null && timestamp < previousSensor.updated()) return false;
+        sensors.put(key, new Sensor(parts[1], parts[2], parts[4], type, status, value, timestamp, high, low, interval, number(json, "baseline")));
+        String deviceKey = parts[1] + "/" + parts[2];
+        devices.putIfAbsent(deviceKey, new Device(parts[1], parts[2], "unknown", null, null, null, 0));
         return true;
       }
       if (parts.length != 4)

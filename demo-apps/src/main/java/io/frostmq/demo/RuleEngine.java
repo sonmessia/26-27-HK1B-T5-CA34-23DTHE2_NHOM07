@@ -53,12 +53,19 @@ public final class RuleEngine implements AutoCloseable {
     boolean needsHeader = !Files.exists(alertsPath) || Files.size(alertsPath) == 0;
     BufferedWriter csv = Files.newBufferedWriter(alertsPath, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
         StandardOpenOption.APPEND);
+    boolean legacyCsv = false;
+    if (!needsHeader) {
+      try (var reader = Files.newBufferedReader(alertsPath, StandardCharsets.UTF_8)) {
+        legacyCsv = !reader.readLine().endsWith(",sensor");
+      }
+    }
+    final boolean legacyFormat = legacyCsv;
     if (needsHeader) {
-      csv.write("ts,severity,rule,site,device,value\n");
+      csv.write("ts,severity,rule,site,device,value,sensor\n");
       csv.flush();
     }
     running.set(true);
-    worker = Thread.ofVirtual().name("frostmq-rule-worker").start(() -> process(csv));
+    worker = Thread.ofVirtual().name("frostmq-rule-worker").start(() -> process(csv, legacyFormat));
     try {
       session.start().toCompletableFuture().get(12, TimeUnit.SECONDS);
     } catch (TimeoutException e) {
@@ -76,11 +83,12 @@ public final class RuleEngine implements AutoCloseable {
         LOG.log(System.Logger.Level.ERROR, "Rule engine event queue full; message dropped");
     };
     if (mqtt.subscribe("coldchain/+/+/telemetry", 1, listener) == 128 ||
-        mqtt.subscribe("coldchain/+/+/status", 1, listener) == 128)
+        mqtt.subscribe("coldchain/+/+/status", 1, listener) == 128 ||
+        mqtt.subscribe("coldchain/+/+/sensors/+/reading", 1, listener) == 128)
       throw new MqttException("Rule engine subscriptions denied");
   }
 
-  private void process(BufferedWriter csv) {
+  private void process(BufferedWriter csv, boolean legacyCsv) {
     try (csv) {
       while (running.get()) {
         Event event = events.take();
@@ -90,8 +98,10 @@ public final class RuleEngine implements AutoCloseable {
             var alert = emission.alert();
             String severity = emission.topic().substring(emission.topic().lastIndexOf('/') + 1);
             csv.write(alert.ts() + "," + severity + "," + CsvFormat.cell(alert.rule()) + ","
-                + CsvFormat.cell(alert.site()) + "," + CsvFormat.cell(alert.device()) + ","
-                + (alert.value() == null ? "" : CsvFormat.cell(Double.toString(alert.value()))) + "\n");
+                + CsvFormat.cell(alert.site()) + "," + CsvFormat.cell(alert.device() +
+                    (legacyCsv && alert.sensor() != null ? "/" + alert.sensor() : "")) + ","
+                + (alert.value() == null ? "" : CsvFormat.cell(Double.toString(alert.value())))
+                + (legacyCsv ? "" : "," + (alert.sensor() == null ? "" : CsvFormat.cell(alert.sensor()))) + "\n");
             csv.flush();
           }
         }
