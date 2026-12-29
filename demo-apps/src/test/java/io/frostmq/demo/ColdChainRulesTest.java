@@ -145,4 +145,17 @@ class ColdChainRulesTest {
     var recovered = sensor("a", "temperature", 5, 8, 6);
     assertEquals("coldchain/alerts/RESOLVED", recovered.getFirst().topic());
   }
+
+  @Test
+  void emptyTopicLevelsNeverCreateIncidentsOrAlerts() {
+    byte[] telemetry = "{\"temp\":9}".getBytes(StandardCharsets.UTF_8);
+    byte[] reading = "{\"id\":\"\",\"type\":\"temperature\",\"status\":\"online\",\"value\":9,\"alarmAbove\":8,\"recoverBelow\":6}".getBytes(StandardCharsets.UTF_8);
+    assertTrue(rules.onMessage("coldchain//sensor01/telemetry", telemetry, false).isEmpty());
+    assertTrue(rules.onMessage("coldchain/site//telemetry", telemetry, false).isEmpty());
+    assertTrue(rules.onMessage("coldchain/site/sensor01/sensors//reading", reading, false).isEmpty());
+    assertTrue(rules.onMessage("coldchain//sensor01/status", "offline".getBytes(StandardCharsets.UTF_8), false).isEmpty());
+    assertTrue(rules.snapshot().firing().isEmpty());
+    assertTrue(rules.onMessage("coldchain/site/sensor01/telemetry", "{}".getBytes(StandardCharsets.UTF_8), false).isEmpty());
+    assertEquals(2, temp(9).size());
+  }
 }

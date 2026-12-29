@@ -27,6 +27,10 @@ public final class RuleEngine implements AutoCloseable {
   private volatile Thread worker;
   private boolean started;
 
+  CompletionStage<Void> termination() {
+    return termination.minimalCompletionStage();
+  }
+
   public RuleEngine(String host, int port, String password, Path alertsPath) throws IOException {
     this(host, port, password, alertsPath, defaultStatePath(alertsPath));
   }
@@ -171,11 +175,18 @@ public final class RuleEngine implements AutoCloseable {
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-    } catch (IOException e) {
+      if (running.get()) {
+        close();
+        termination.completeExceptionally(e);
+      }
+    } catch (Throwable e) {
       if (running.get())
-        LOG.log(System.Logger.Level.ERROR, "Rule engine stopped; incident state or archive could not be written", e);
-      close();
-      termination.completeExceptionally(e);
+        LOG.log(System.Logger.Level.ERROR, "Rule engine stopped; incident state or archive could not be written or worker failed", e);
+      try {
+        close();
+      } finally {
+        termination.completeExceptionally(e);
+      }
     } finally {
       termination.complete(null);
     }
