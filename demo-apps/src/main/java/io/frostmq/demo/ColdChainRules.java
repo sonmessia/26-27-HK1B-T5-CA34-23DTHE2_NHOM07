@@ -43,7 +43,8 @@ public final class ColdChainRules {
   public List<Emission> onMessage(String topic, byte[] payload, boolean retained) {
     if (retained) return List.of();
     String[] parts = topic.split("/", -1);
-    if (parts.length < 4 || !parts[0].equals("coldchain")) return List.of();
+    if (parts.length < 4 || !parts[0].equals("coldchain") || parts[1].isEmpty() || parts[2].isEmpty())
+      return List.of();
     String site = parts[1], device = parts[2], deviceKey = site + "/" + device;
     String text = new String(payload, StandardCharsets.UTF_8);
     if (parts.length == 4 && parts[3].equals("status")) {
@@ -55,6 +56,7 @@ public final class ColdChainRules {
       JsonObject json = JsonParser.parseString(text).getAsJsonObject();
       if (parts.length == 6 && parts[3].equals("sensors") && parts[5].equals("reading")) {
         String sensor = parts[4];
+        if (sensor.isEmpty()) return List.of();
         if (!sensor.equals(json.get("id").getAsString())) return List.of();
         String status = json.get("status").getAsString();
         String type = json.get("type").getAsString();

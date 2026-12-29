@@ -227,4 +227,33 @@ class IncidentRecoveryTest {
       }
     }
   }
+
+  @Test @Timeout(15)
+  void unexpectedWorkerExceptionCompletesTerminationAndReleasesState() throws Exception {
+    Path state = temp.resolve("unchecked-state.json");
+    try (var broker = new BrokerServer(0, new AuthService(Path.of("../users.json"), Path.of("../acl.json")))) {
+      broker.start();
+      var delegate = new BlockingMqttClient();
+      MqttClient failingClient = new MqttClient() {
+        public void connect(ConnectOptions options) throws MqttException { delegate.connect(options); }
+        public void publish(String topic, byte[] payload, int qos, boolean retain) { throw new IllegalStateException("publish failure"); }
+        public int subscribe(String filter, int qos, MessageListener listener) throws MqttException { return delegate.subscribe(filter, qos, listener); }
+        public void unsubscribe(String filter) throws MqttException { delegate.unsubscribe(filter); }
+        public void setConnectionListener(ConnectionListener listener) { delegate.setConnectionListener(listener); }
+        public void disconnect() { delegate.disconnect(); }
+      };
+      var options = new ConnectOptions("127.0.0.1", broker.port(), "unchecked-engine", "engine", "frostmq-demo");
+      try (var engine = new RuleEngine(failingClient, options, temp.resolve("unchecked.csv"), state);
+           var device = new BlockingMqttClient()) {
+        engine.start();
+        device.connect(new ConnectOptions("127.0.0.1", broker.port(), "sensor01", "sensor01", "frostmq-demo"));
+        reading(device, "a", "temperature", 9);
+        var error = assertThrows(ExecutionException.class, () -> engine.termination().toCompletableFuture().get(5, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, error.getCause());
+        try (var reopened = new IncidentStore(state)) {
+          assertFalse(reopened.load().pending().isEmpty());
+        }
+      }
+    }
+  }
 }
