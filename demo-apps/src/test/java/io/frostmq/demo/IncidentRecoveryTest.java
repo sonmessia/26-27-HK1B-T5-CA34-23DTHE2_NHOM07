@@ -71,6 +71,10 @@ class IncidentRecoveryTest {
           String resolvedB = next(events);
           assertEquals("b", JsonParser.parseString(resolvedB.substring(resolvedB.indexOf('=') + 1)).getAsJsonObject().get("sensor").getAsString());
           assertEquals("cmd={\"power\":\"off\"}", next(events));
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+          while (!Files.readString(state).contains("\"pending\":[]") && System.nanoTime() < deadline)
+            Thread.sleep(20);
+          assertTrue(Files.readString(state).contains("\"pending\":[]"));
         }
         events.clear();
         try (var third = new RuleEngine("127.0.0.1", broker.port(), "frostmq-demo", temp.resolve("third.csv"), state)) {
@@ -197,6 +201,29 @@ class IncidentRecoveryTest {
           Thread.sleep(20);
         assertTrue(Files.readString(csv).contains("\"a\""));
         assertTrue(Files.readString(state).contains("\"pending\":[]"));
+      }
+    }
+  }
+
+  @Test @Timeout(25)
+  void processExitsUnsuccessfullyWhenStateWriteFails() throws Exception {
+    Path directory = Files.createDirectory(temp.resolve("state-dir"));
+    Path state = directory.resolve("state.json");
+    try (var broker = new BrokerServer(0, new AuthService(Path.of("../users.json"), Path.of("../acl.json")))) {
+      broker.start();
+      try (var device = new BlockingMqttClient()) {
+        device.connect(new ConnectOptions("127.0.0.1", broker.port(), "sensor01", "sensor01", "frostmq-demo"));
+        Path log = temp.resolve("write-failure.log");
+        Process process = startEngine(broker.port(), state, temp.resolve("failure.csv"), log);
+        try {
+          Files.move(directory, temp.resolve("moved-state-dir"));
+          reading(device, "a", "temperature", 9);
+          assertTrue(process.waitFor(10, TimeUnit.SECONDS), "Engine remained running after storage failure");
+          assertNotEquals(0, process.exitValue(), Files.readString(log));
+          assertTrue(Files.readString(log).contains("incident state or archive could not be written"));
+        } finally {
+          if (process.isAlive()) process.destroyForcibly();
+        }
       }
     }
   }

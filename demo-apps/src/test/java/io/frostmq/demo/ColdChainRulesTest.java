@@ -126,4 +126,23 @@ class ColdChainRulesTest {
     assertEquals("coldchain/alerts/CRITICAL", events.getFirst().topic());
     assertTrue(rules.onMessage("coldchain/site/sensor03/sensors/a/reading", reading.getBytes(StandardCharsets.UTF_8), false).isEmpty());
   }
+
+  @Test
+  void malformedPeersNeverCommitPartialIncidentChanges() {
+    sensor("a", "temperature", 9, 8, 6);
+    var before = rules.snapshot();
+    String base = "coldchain/site/sensor01/";
+    String invalidPeers = "\"temperaturePeersAboveRecovery\":{\"b\":null}";
+    String recovery = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"online\",\"value\":5,\"alarmAbove\":8,\"recoverBelow\":6," + invalidPeers + "}";
+    assertTrue(rules.onMessage(base + "sensors/a/reading", recovery.getBytes(StandardCharsets.UTF_8), false).isEmpty());
+    assertEquals(before, rules.snapshot());
+    String disabled = "{\"id\":\"a\",\"type\":\"temperature\",\"status\":\"disabled\"," + invalidPeers + "}";
+    assertTrue(rules.onMessage(base + "sensors/a/reading", disabled.getBytes(StandardCharsets.UTF_8), false).isEmpty());
+    assertEquals(before, rules.snapshot());
+    String inventory = "{\"sensorReadings\":true,\"sensorIds\":[]," + invalidPeers + "}";
+    assertTrue(rules.onMessage(base + "telemetry", inventory.getBytes(StandardCharsets.UTF_8), false).isEmpty());
+    assertEquals(before, rules.snapshot());
+    var recovered = sensor("a", "temperature", 5, 8, 6);
+    assertEquals("coldchain/alerts/RESOLVED", recovered.getFirst().topic());
+  }
 }
