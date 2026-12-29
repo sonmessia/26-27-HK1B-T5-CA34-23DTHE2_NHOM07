@@ -23,6 +23,7 @@ public final class RuleEngine implements AutoCloseable {
   private final BlockingQueue<Event> events = new ArrayBlockingQueue<>(10_000);
   private final ColdChainRules rules = new ColdChainRules();
   private final AtomicBoolean running = new AtomicBoolean();
+  private final CompletableFuture<Void> termination = new CompletableFuture<>();
   private volatile Thread worker;
   private boolean started;
 
@@ -174,6 +175,9 @@ public final class RuleEngine implements AutoCloseable {
       if (running.get())
         LOG.log(System.Logger.Level.ERROR, "Rule engine stopped; incident state or archive could not be written", e);
       close();
+      termination.completeExceptionally(e);
+    } finally {
+      termination.complete(null);
     }
   }
 
@@ -237,9 +241,14 @@ public final class RuleEngine implements AutoCloseable {
       engine.start();
       System.out.println("Rule engine ready. Alerts append to " + settings.text("alerts", "alerts.csv"));
       if (duration == 0)
-        new CountDownLatch(1).await();
-      else
-        Thread.sleep(duration * 1000L);
+        engine.termination.get();
+      else {
+        try {
+          engine.termination.get(duration, TimeUnit.SECONDS);
+        } catch (TimeoutException ignored) {
+          // The requested runtime elapsed without a worker failure.
+        }
+      }
     }
   }
 }

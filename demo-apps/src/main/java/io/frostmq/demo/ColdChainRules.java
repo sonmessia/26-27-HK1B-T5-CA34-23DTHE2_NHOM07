@@ -50,6 +50,7 @@ public final class ColdChainRules {
       if (!text.equals("offline")) return List.of();
       return List.of(alert("WARNING", "device-offline", site, device, null, null));
     }
+    Snapshot before = snapshot();
     try {
       JsonObject json = JsonParser.parseString(text).getAsJsonObject();
       if (parts.length == 6 && parts[3].equals("sensors") && parts[5].equals("reading")) {
@@ -148,6 +149,7 @@ public final class ColdChainRules {
         firing.putIfAbsent(deviceKey, true);
       } else if (cooling && temp < 6) return List.of(command(deviceKey, false));
     } catch (RuntimeException ignored) {
+      restore(before);
       return List.of();
     }
     return List.of();
