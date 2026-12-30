@@ -7,7 +7,7 @@ This project is intended for local development, protocol experiments, and demons
 ## Ma trận đóng góp của thành viên
 
 | MSSV | Họ và tên | Công việc đã thực hiện | Merge Requests |
-| 2180605285 | Nguyễn Trọng Nhật Trường | Làm file báo cáo đồ án học phần, file thuyết trình | [!10](https://github.com/sonmessia/26-27-HK1B-T5-CA34-23DTHE2_NHOM07/pull/10) |
+| 2180605285 | Nguyễn Trọng Nhật Trường | Làm file báo cáo đồ án học phần, file thuyết trình đồ án | [!10](https://github.com/sonmessia/26-27-HK1B-T5-CA34-23DTHE2_NHOM07/pull/10) |
 | 2280618566 | Nguyễn Võ Hoàng Sơn | Khôi phục trạng thái làm mát và sửa báo cáo dashboard; hỗ trợ cảm biến độc lập và lưu trạng thái sự cố; khôi phục trạng thái khi dữ liệu lỗi và báo lỗi rule engine; bổ sung ma trận đóng góp. | [!1](https://github.com/sonmessia/26-27-HK1B-T5-CA34-23DTHE2_NHOM07/pull/1), [!2](https://github.com/sonmessia/26-27-HK1B-T5-CA34-23DTHE2_NHOM07/pull/2), [!3](https://github.com/sonmessia/26-27-HK1B-T5-CA34-23DTHE2_NHOM07/pull/3), [!5](https://github.com/sonmessia/26-27-HK1B-T5-CA34-23DTHE2_NHOM07/pull/5) |
 
 ## Repository modules
